@@ -63,7 +63,15 @@ function ic(name, size) {
 // API CONFIG — set key in Settings (never commit real keys)
 // ─────────────────────────────────────────────
 const API_KEY_DEFAULT = '';
-const MODEL = 'claude-haiku-4-5-20251001';
+// Anthropic model ids: https://docs.anthropic.com/en/docs/about-claude/models
+const MODEL = 'claude-haiku-4-5';
+const OPENAI_MODEL = 'gpt-4o-mini';
+// https://ai.google.dev/gemini-api/docs/models
+const GEMINI_MODEL = 'gemini-2.5-flash';
+// https://docs.x.ai/docs/models
+const GROK_MODEL = 'grok-2-latest';
+// https://docs.mistral.ai/getting-started/models/
+const MISTRAL_MODEL = 'mistral-small-latest';
 
 function getApiKey() {
   return localStorage.getItem('se_api_claude') || localStorage.getItem('se_api_key') || API_KEY_DEFAULT;
@@ -73,12 +81,15 @@ async function callAI(system, user, maxTokens = 600) {
   showProgress();
   try {
     const key = getApiKey();
-    const headers = { 'Content-Type': 'application/json' };
-    if (key) {
-      headers['x-api-key'] = key;
-      headers['anthropic-version'] = '2023-06-01';
-      headers['anthropic-dangerous-direct-browser-access'] = 'true';
+    if (!key) {
+      throw new Error('Add your Claude API key in Settings (or pick another active provider).');
     }
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    };
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers,
@@ -4064,9 +4075,9 @@ function renderAPIProviders() {
         ${isActive ? `<span style="font-size:9px;letter-spacing:0.1em;color:${p.color};border:1px solid ${p.color};padding:2px 7px;border-radius:3px;">ACTIVE</span>` : ''}
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <input type="password" value="${key}" placeholder="${p.placeholder}" onchange="saveAPIKey('${p.id}',this.value)"
+        <input type="password" id="api-key-${p.id}" value="${key}" placeholder="${p.placeholder}" onchange="saveAPIKey('${p.id}',this.value)"
           style="flex:1;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:7px 10px;font-size:11px;color:rgba(255,255,255,0.7);font-family:'DM Mono',monospace;outline:none;">
-        <button onclick="testAPIKey('${p.id}')" style="padding:7px 12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:rgba(255,255,255,0.5);font-size:10px;cursor:pointer;border-radius:4px;letter-spacing:0.06em;white-space:nowrap;">TEST</button>
+        <button type="button" onclick="testAPIKey('${p.id}')" style="padding:7px 12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:rgba(255,255,255,0.5);font-size:10px;cursor:pointer;border-radius:4px;letter-spacing:0.06em;white-space:nowrap;">TEST</button>
       </div>`;
     list.appendChild(div);
   });
@@ -4084,13 +4095,135 @@ function saveAPIKey(providerId, val) {
   localStorage.setItem(`se_api_${providerId}`, val.trim());
   notify('API key saved');
 }
+
+/** Use value from settings input if present so TEST works before blur. */
+function syncAPIKeyFromInput(providerId) {
+  const inp = document.getElementById('api-key-' + providerId);
+  if (inp && inp.value.trim()) localStorage.setItem(`se_api_${providerId}`, inp.value.trim());
+}
+
+function getAPIKeyForTest(providerId) {
+  syncAPIKeyFromInput(providerId);
+  let k = (localStorage.getItem(`se_api_${providerId}`) || '').trim();
+  if (providerId === 'claude' && !k) k = (localStorage.getItem('se_api_key') || API_KEY_DEFAULT || '').trim();
+  return k;
+}
+
+/** One real request; throws Error with message on failure. */
+async function runProviderConnectionTest(providerId, key) {
+  if (!key) throw new Error('No API key');
+  if (providerId === 'claude') {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 8,
+        messages: [{ role: 'user', content: 'Reply with OK only.' }]
+      })
+    });
+    if (!r.ok) throw new Error(await readApiErrorBody(r));
+    return;
+  }
+  if (providerId === 'openai') {
+    const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` } });
+    if (!r.ok) throw new Error(await readApiErrorBody(r));
+    return;
+  }
+  if (providerId === 'gemini') {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'Say OK.' }] }] })
+    });
+    if (!r.ok) throw new Error(await readApiErrorBody(r));
+    return;
+  }
+  if (providerId === 'grok') {
+    const r = await fetch('https://api.x.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: GROK_MODEL,
+        max_tokens: 8,
+        messages: [{ role: 'user', content: 'Say OK.' }]
+      })
+    });
+    if (!r.ok) throw new Error(await readApiErrorBody(r));
+    return;
+  }
+  if (providerId === 'mistral') {
+    const r = await fetch('https://api.mistral.ai/v1/models', { headers: { Authorization: `Bearer ${key}` } });
+    if (!r.ok) throw new Error(await readApiErrorBody(r));
+    return;
+  }
+  throw new Error('Unknown provider');
+}
+
+async function readApiErrorBody(r) {
+  const t = await r.text();
+  try {
+    const j = JSON.parse(t);
+    return j?.error?.message || j?.message || j?.error?.[0]?.message || (typeof j?.error === 'string' ? j.error : null) || t.slice(0, 200);
+  } catch {
+    return t.slice(0, 200) || `HTTP ${r.status}`;
+  }
+}
+
 async function testAPIKey(providerId) {
-  const key = localStorage.getItem(`se_api_${providerId}`) || '';
+  const key = getAPIKeyForTest(providerId);
   if (!key) { notify('Paste your API key first'); return; }
-  notify(`Testing ${API_PROVIDERS.find(p=>p.id===providerId)?.name} connection...`);
-  // Simple validation — just check key format
-  const valid = key.length > 10;
-  setTimeout(() => notify(valid ? '✓ Key looks valid — generate to fully test' : '✗ Key seems invalid'), 800);
+  const label = API_PROVIDERS.find(p => p.id === providerId)?.name || providerId;
+  notify(`Testing ${label}…`);
+  try {
+    await runProviderConnectionTest(providerId, key);
+    notify('✓ ' + label + ' OK');
+  } catch (e) {
+    const msg = e?.message || String(e);
+    if (e instanceof TypeError || /failed to fetch|network/i.test(msg)) {
+      notify('✗ Network/CORS — some APIs block browser calls; try Claude or use HTTPS localhost');
+    } else {
+      notify('✗ ' + msg.slice(0, 120));
+    }
+  }
+}
+
+async function testActiveAPI() {
+  const activeId = localStorage.getItem('se_active_api') || 'claude';
+  await testAPIKey(activeId);
+}
+
+async function testAllSavedAPIKeys() {
+  const pre = document.getElementById('api-test-results');
+  if (pre) {
+    pre.style.display = 'block';
+    pre.textContent = 'Running…';
+  }
+  const lines = [];
+  for (const p of API_PROVIDERS) {
+    const key = getAPIKeyForTest(p.id);
+    if (!key) {
+      lines.push(p.name + ': (no key)');
+      continue;
+    }
+    try {
+      await runProviderConnectionTest(p.id, key);
+      lines.push(p.name + ': OK');
+    } catch (e) {
+      const msg = e?.message || String(e);
+      const short = e instanceof TypeError || /failed to fetch|network/i.test(msg)
+        ? 'Network/CORS'
+        : msg.slice(0, 100);
+      lines.push(p.name + ': ✗ ' + short);
+    }
+  }
+  if (pre) pre.textContent = lines.join('\n');
+  notify('Connection check finished — see results below');
 }
 function saveSettingsPref(key, val) {
   localStorage.setItem(`se_pref_${key}`, val);
@@ -4098,50 +4231,89 @@ function saveSettingsPref(key, val) {
 
 // Override callAI to use selected provider
 const _origCallAI = callAI;
-window.callAI = async function(system, user, maxTokens=1000) {
+window.callAI = async function(system, user, maxTokens = 1000) {
   const activeId = localStorage.getItem('se_active_api') || 'claude';
-  const key = localStorage.getItem(`se_api_${activeId}`) || '';
+  const key = (localStorage.getItem(`se_api_${activeId}`) || '').trim();
+
+  if (activeId === 'claude') {
+    return await _origCallAI(system, user, maxTokens);
+  }
+
+  if (!key) {
+    notify('Add an API key in Settings for the active provider.');
+    throw new Error('Missing API key');
+  }
 
   showProgress();
   try {
-    if (activeId === 'claude' || activeId === 'claude') {
-      // Use Anthropic API (existing logic)
-      return await _origCallAI(system, user, maxTokens);
-    } else if (activeId === 'openai') {
+    if (activeId === 'openai') {
       const r = await fetch('https://api.openai.com/v1/chat/completions', {
-        method:'POST', headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
-        body: JSON.stringify({ model:'gpt-4o-mini', max_tokens:maxTokens, messages:[{role:'system',content:system},{role:'user',content:user}] })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: OPENAI_MODEL,
+          max_tokens: maxTokens,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }]
+        })
       });
+      if (!r.ok) throw new Error(await readApiErrorBody(r));
       const d = await r.json();
-      return d.choices?.[0]?.message?.content || '';
-    } else if (activeId === 'gemini') {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ contents:[{parts:[{text:`${system}\n\n${user}`}]}] })
+      const out = d.choices?.[0]?.message?.content;
+      if (!out) throw new Error('Empty response from OpenAI');
+      return out;
+    }
+    if (activeId === 'gemini') {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: `${system}\n\n${user}` }] }] })
       });
+      if (!r.ok) throw new Error(await readApiErrorBody(r));
       const d = await r.json();
-      return d.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else if (activeId === 'grok') {
+      const out = d.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!out) throw new Error(d?.promptFeedback?.blockReason ? `Gemini blocked: ${d.promptFeedback.blockReason}` : 'Empty response from Gemini');
+      return out;
+    }
+    if (activeId === 'grok') {
       const r = await fetch('https://api.x.ai/v1/chat/completions', {
-        method:'POST', headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
-        body: JSON.stringify({ model:'grok-beta', max_tokens:maxTokens, messages:[{role:'system',content:system},{role:'user',content:user}] })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: GROK_MODEL,
+          max_tokens: maxTokens,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }]
+        })
       });
+      if (!r.ok) throw new Error(await readApiErrorBody(r));
       const d = await r.json();
-      return d.choices?.[0]?.message?.content || '';
-    } else if (activeId === 'mistral') {
+      const out = d.choices?.[0]?.message?.content;
+      if (!out) throw new Error('Empty response from Grok');
+      return out;
+    }
+    if (activeId === 'mistral') {
       const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-        method:'POST', headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
-        body: JSON.stringify({ model:'mistral-small', max_tokens:maxTokens, messages:[{role:'system',content:system},{role:'user',content:user}] })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: MISTRAL_MODEL,
+          max_tokens: maxTokens,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }]
+        })
       });
+      if (!r.ok) throw new Error(await readApiErrorBody(r));
       const d = await r.json();
-      return d.choices?.[0]?.message?.content || '';
+      const out = d.choices?.[0]?.message?.content;
+      if (!out) throw new Error('Empty response from Mistral');
+      return out;
     }
     return await _origCallAI(system, user, maxTokens);
   } catch (e) {
-    if (e.message.toLowerCase().includes('failed to fetch') || e.message.toLowerCase().includes('networkerror') || e instanceof TypeError) {
-      notify("Internet issue or API disconnected.");
+    const msg = e?.message || String(e);
+    if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('networkerror') || e instanceof TypeError) {
+      notify('Internet issue, CORS block, or API unreachable from this browser.');
     } else {
-      notify("Error: " + (e.message || "API Connection Failed"));
+      notify('Error: ' + msg.slice(0, 200));
     }
     throw e;
   } finally {
