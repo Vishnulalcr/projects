@@ -1,12 +1,13 @@
-# StoryEngine — serve on LAN (same Wi‑Fi / Ethernet). Stop with Ctrl+C.
-$port = 8765
+# StoryEngine — serve on LAN (same Wi-Fi / Ethernet). Stop with Ctrl+C.
+# Port 8788 matches package.json "npm start" (primary). Use npm run start:9978 for a second local instance.
+$port = 8788
 $root = $PSScriptRoot
 Set-Location $root
 
 Write-Host ""
-Write-Host "  STORYENGINE — LAN server" -ForegroundColor Cyan
-Write-Host "  Folder: $root"
-Write-Host "  Port:   $port"
+Write-Host "  STORYENGINE -- LAN server" -ForegroundColor Cyan
+Write-Host ("  Folder: {0}" -f $root)
+Write-Host ("  Port:   {0}" -f $port)
 Write-Host ""
 
 $addrs = @()
@@ -22,15 +23,14 @@ if (-not $addrs -or $addrs.Count -eq 0) {
   } catch { }
 }
 
-Write-Host "  On this PC:    http://127.0.0.1:$port/"
-Write-Host "                 http://localhost:$port/"
+Write-Host ("  On this PC:    http://localhost:{0}/" -f $port)
 foreach ($ip in $addrs) {
   if ($ip -and $ip -ne '127.0.0.1') {
-    Write-Host "  Other devices: http://${ip}:$port/" -ForegroundColor Green
+    Write-Host ("  Other devices: http://{0}:{1}/" -f $ip, $port) -ForegroundColor Green
   }
 }
 Write-Host ""
-Write-Host "  Press Ctrl+C to stop." -ForegroundColor DarkGray
+Write-Host '  Press Ctrl+C to stop.' -ForegroundColor DarkGray
 Write-Host ""
 
-python -m http.server $port --bind 0.0.0.0 --directory $root
+npx --yes http-server . -p $port -a 0.0.0.0 -c-1
